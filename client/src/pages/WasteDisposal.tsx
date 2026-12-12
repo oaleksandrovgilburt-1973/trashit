@@ -785,9 +785,17 @@ export default function WasteDisposal() {
                       onChange={e => setOnDemandAgreed(e.target.checked)}
                     />
                     <span>
-                      {isBg
-                        ? "Ще съм вкъщи в избрания часови прозорец и ще отворя входната врата. Телефонът ми е верен."
-                        : "I'll be home during the chosen time window and will open the entrance door. My phone number is correct."}
+                                            {(() => {
+                        const h = new Date().getHours();
+                        const when = h >= 8 && h < 18
+                          ? (isBg ? "днес между 18:00 и 22:00" : "today between 18:00 and 22:00")
+                          : h >= 18
+                            ? (isBg ? "утре между 08:00 и 12:00" : "tomorrow between 08:00 and 12:00")
+                            : (isBg ? "днес между 08:00 и 12:00" : "today between 08:00 and 12:00");
+                        return isBg
+                          ? `Ще съм вкъщи ${when} и ще отворя входната врата. Телефонът ми е верен.`
+                          : `I'll be home ${when} and will open the entrance door. My phone number is correct.`;
+                      })()}
                     </span>
                   </label>
                 </div>
