@@ -500,8 +500,8 @@ export default function MyRequests() {
                   </div>
                 )}
 
-                {/* Cancel button for pending requests */}
-                {req.status === "pending" && (
+                {/* Cancel button: чакащи и приети (сървърът спира, ако работникът е тръгнал) */}
+                {(req.status === "pending" || req.status === "assigned") && (
                   <div className="mt-3 flex justify-end">
                     <Button
                       variant="outline"

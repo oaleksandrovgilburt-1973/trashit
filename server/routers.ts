@@ -1252,7 +1252,19 @@ export const appRouter = router({
       .mutation(async ({ ctx, input }) => {
         const req = await getRequestById(input.id);
         if (!req) throw new TRPCError({ code: "NOT_FOUND", message: "Заявката не е намерена." });
-        if (req.userOpenId !== ctx.user.openId) throw new TRPCError({ code: "FORBIDDEN", message: "Нямате право да анулирате тази заявка." });
+                        if (req.userOpenId !== ctx.user.openId) throw new TRPCError({ code: "FORBIDDEN", message: "Нямате право да анулирате тази заявка." });
+        // Анулиране: само чакащи или приети заявки, и само докато работникът не е тръгнал ("🚶 Тръгвам")
+        if (req.status !== "pending" && req.status !== "assigned") {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Заявката вече е изпълнена и не може да бъде анулирана." });
+        }
+        const onTheWayAt = entranceOnTheWayLog.get(`${req.district}|${req.blok}|${req.vhod}`);
+        if (onTheWayAt && Date.now() - onTheWayAt < ON_THE_WAY_COOLDOWN && new Date(req.createdAt).getTime() <= onTheWayAt) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Работникът вече е тръгнал към Вашия вход и заявката не може да бъде анулирана. За въпроси: 0888 418 024." });
+        }
+        // Анулиране само докато заявката чака (същото правило като бутона в приложението)
+        if (req.status !== "pending") {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Заявката вече е приета или изпълнена и не може да бъде анулирана. Свържете се с нас: 0888 418 024." });
+        }
 
         // Only refund credits for pending/assigned requests (not completed)
         const refundable = req.status === "pending" || req.status === "assigned";
