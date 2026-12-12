@@ -92,6 +92,9 @@ const PARTNER_SESSION_COOKIE = "trashit_partner_session";
 // "Тръгвам натам": кога за последно е известен даден вход (едно известие на вход на 3 часа)
 const entranceOnTheWayLog = new Map<string, number>();
 const ON_THE_WAY_COOLDOWN = 3 * 60 * 60 * 1000;
+// "Пред входа съм": по едно известие на заявка на 2 минути
+const atEntranceLog = new Map<number, number>();
+const AT_ENTRANCE_COOLDOWN = 2 * 60 * 1000;
 
 // ─── In-memory rate limiters ──────────────────────────────────────────────────
 /** requests.create: max 15 per IP per hour */
@@ -1006,6 +1009,16 @@ export const appRouter = router({
     toggleActive: adminProcedure
       .input(z.object({ id: z.number(), isActive: z.boolean() }))
       .mutation(async ({ input }) => { await updateDistrictStatus(input.id, input.isActive); return { success: true }; }),
+    setOnDemand: adminProcedure
+      .input(z.object({ id: z.number(), allowOnDemand: z.boolean() }))
+      .mutation(async ({ input }) => {
+        const db = await getDb();
+        if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Няма връзка с базата." });
+        const { districts: dTable } = await import("../drizzle/schema");
+        const { eq } = await import("drizzle-orm");
+        await db.update(dTable).set({ allowOnDemand: input.allowOnDemand }).where(eq(dTable.id, input.id));
+        return { success: true };
+      }),
     delete: adminProcedure
       .input(z.object({ id: z.number() }))
       .mutation(async ({ input }) => { await deleteDistrict(input.id); return { success: true }; }),
@@ -1057,7 +1070,8 @@ export const appRouter = router({
         gpsLng: z.number().optional(),
         imageUrl: z.string().optional(),
         estimatedVolume: z.string().optional(),
-        estimatedVolumeDescription: z.string().optional(),
+                estimatedVolumeDescription: z.string().optional(),
+        accessMode: z.enum(["permanent", "on_demand"]).optional(),
       }))
       .mutation(async ({ ctx, input }) => {
         // Rate limit: max 15 requests per IP per hour
@@ -1074,6 +1088,24 @@ export const appRouter = router({
         // Validate contact
         if (!input.contactPhone && !input.contactEmail) {
           throw new TRPCError({ code: "BAD_REQUEST", message: "Трябва да въведете телефон или имейл за обратна връзка." });
+        }
+        // Достъп до входа: без постоянен достъп → само "с присъствие" (ако кварталът го позволява)
+        let accessMode: "permanent" | "on_demand" = "permanent";
+        if (input.type === "standard" || input.type === "recycling") {
+          const approved = await checkEntranceApproved(input.district, input.blok, input.vhod);
+          if (!approved) {
+            const dist = (await getAllDistricts()).find(d => d.name === input.district);
+            if (!dist?.allowOnDemand) {
+              throw new TRPCError({ code: "BAD_REQUEST", message: "За този вход все още нямаме осигурен достъп." });
+            }
+            if (input.accessMode !== "on_demand") {
+              throw new TRPCError({ code: "BAD_REQUEST", message: "За този вход нямаме постоянен достъп. Изберете заявка „с присъствие“." });
+            }
+            if (!input.contactPhone) {
+              throw new TRPCError({ code: "BAD_REQUEST", message: "За заявка „с присъствие“ телефонът е задължителен." });
+            }
+            accessMode = "on_demand";
+          }
         }
         // Determine credit cost
         const requestedQty = input.quantity ?? 1;
@@ -1152,12 +1184,13 @@ export const appRouter = router({
             creditsUsed,
             creditType,
             workerOpenId: existingClaim?.workerOpenId,
-            workerId: existingClaim?.workerId,
+                        workerId: existingClaim?.workerId,
+            accessMode,
           } as any);
         }
         // Telegram: notify new request channel
         sendTelegramMessage(TELEGRAM_CHATS.requests,
-          `📦 <b>Нова заявка #${id}</b>\nТип: ${input.type}\nАдрес: ${input.district}, Бл. ${input.blok}, Вх. ${input.vhod}${input.description ? `\nОписание: ${input.description}` : ""}`
+          `📦 <b>Нова заявка #${id}</b>${accessMode === "on_demand" ? " 🔔 С присъствие" : ""}\nТип: ${input.type}\nАдрес: ${input.district}, Бл. ${input.blok}, Вх. ${input.vhod}${input.description ? `\nОписание: ${input.description}` : ""}`
         ).catch(() => {});
          // Notify workers in the same district
         try {
@@ -2030,8 +2063,13 @@ export const appRouter = router({
         vhod: z.string().min(1),
       }))
       .query(async ({ input }) => {
-        const approved = await checkEntranceApproved(input.district, input.blok, input.vhod);
-        return { approved };
+                const approved = await checkEntranceApproved(input.district, input.blok, input.vhod);
+        let onDemandAllowed = false;
+        if (!approved) {
+          const dist = (await getAllDistricts()).find(d => d.name === input.district);
+          onDemandAllowed = !!dist?.allowOnDemand;
+        }
+        return { approved, onDemandAllowed };
       }),
     // Register an unknown entrance (called only on final form submit)
     register: publicProcedure
@@ -2354,7 +2392,49 @@ export const appRouter = router({
         }
         const now = Date.now();
         entranceOnTheWayLog.set(key, now);
-        return { success: true, notified, alreadyAt: now };
+                return { success: true, notified, alreadyAt: now };
+      }),
+    // Worker: "Пред входа съм" — заявка с присъствие, клиентът трябва да отвори
+    notifyAtEntrance: publicProcedure
+      .input(z.object({ deviceToken: z.string(), requestId: z.number() }))
+      .mutation(async ({ input }) => {
+        const session = await getWorkerSession(input.deviceToken);
+        if (!session) throw new TRPCError({ code: "UNAUTHORIZED", message: "Невалидна сесия." });
+        const worker = (await getAllWorkers()).find(w => w.id === session.workerId);
+        if (!worker) throw new TRPCError({ code: "NOT_FOUND", message: "Работникът не е намерен." });
+        const req = await getRequestById(input.requestId);
+        if (!req) throw new TRPCError({ code: "NOT_FOUND", message: "Заявката не е намерена." });
+        if (req.accessMode !== "on_demand") {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Тази заявка е с постоянен достъп." });
+        }
+        if (req.status !== "pending" && req.status !== "assigned") {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Заявката не е активна." });
+        }
+        const assignment = await getAssignmentByEntrance(req.district, req.blok, req.vhod);
+        if (assignment && assignment.workerOpenId !== worker.openId) {
+          throw new TRPCError({ code: "FORBIDDEN", message: "Входът е приет от друг работник." });
+        }
+        const last = atEntranceLog.get(req.id);
+        if (last && Date.now() - last < AT_ENTRANCE_COOLDOWN) {
+          return { success: true, sent: false };
+        }
+        const title = "🔔 Работникът е пред входа Ви";
+        const body = "Моля, отворете входната врата.";
+        const client = await getUserByOpenId(req.userOpenId);
+        if (client?.fcmToken) {
+          await sendPushNotification(client.fcmToken, {
+            title, body, data: { type: "at_entrance", requestId: String(req.id) },
+          }).catch(() => false);
+        }
+        const subs = await getPushSubscriptionsByOwner(req.userOpenId);
+        for (const sub of subs) {
+          sendWebPush(
+            { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+            { title, body, url: "/" }
+          ).catch(() => {});
+        }
+        atEntranceLog.set(req.id, Date.now());
+        return { success: true, sent: true };
       }),
     // Worker: report a problem using deviceToken
     reportProblem: publicProcedure
