@@ -1610,15 +1610,24 @@ export const appRouter = router({
         const stripeKey = process.env.STRIPE_SECRET_KEY;
         if (!stripeKey) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Stripe не е конфигуриран." });
         const stripe = new Stripe(stripeKey, { apiVersion: "2026-02-25.clover" });
-        // Validate price from settings
+                // Пакетът се определя САМО от сървъра — клиентът не може да избира брой кредити, вид или цена.
+        // ВАЖНО: ако промениш бонусите в credits.packages, промени ги и тук.
         const s = await getAllSettings();
-        const priceKey = `price_${input.packageId}`;
-        const expectedPrice = parseFloat(s[priceKey] ?? "0");
-        if (expectedPrice > 0 && Math.abs(input.price - expectedPrice) > 0.01) {
+        const PKGS: Record<string, { creditType: "standard" | "recycling"; credits: number; bonus: number; total: number; price: number }> = {
+          std_1:  { creditType: "standard",  credits: 1,  bonus: 0, total: 1,  price: parseFloat(s["price_std_1"] ?? "0.69") },
+          std_10: { creditType: "standard",  credits: 10, bonus: 2, total: 12, price: parseFloat(s["price_std_10"] ?? "6.90") },
+          std_20: { creditType: "standard",  credits: 20, bonus: 5, total: 25, price: parseFloat(s["price_std_20"] ?? "13.80") },
+          rec_1:  { creditType: "recycling", credits: 1,  bonus: 0, total: 1,  price: parseFloat(s["price_rec_1"] ?? "0.99") },
+          rec_10: { creditType: "recycling", credits: 10, bonus: 1, total: 11, price: parseFloat(s["price_rec_10"] ?? "9.90") },
+          rec_20: { creditType: "recycling", credits: 20, bonus: 3, total: 23, price: parseFloat(s["price_rec_20"] ?? "19.80") },
+        };
+        const pkg = PKGS[input.packageId];
+        if (!pkg) throw new TRPCError({ code: "BAD_REQUEST", message: "Невалиден пакет. Моля опреснете страницата." });
+        if (Math.abs(input.price - pkg.price) > 0.01) {
           throw new TRPCError({ code: "BAD_REQUEST", message: "Невалидна цена. Моля опреснете страницата." });
         }
         const discount = await getUserActiveDiscount(ctx.user.openId);
-        const finalPrice = discount ? Math.round(input.price * (1 - discount.discountPercent / 100) * 100) / 100 : input.price;
+        const finalPrice = discount ? Math.round(pkg.price * (1 - discount.discountPercent / 100) * 100) / 100 : pkg.price;
         const session = await stripe.checkout.sessions.create({
           payment_method_types: ["card"],
           mode: "payment",
@@ -1629,8 +1638,8 @@ export const appRouter = router({
             price_data: {
               currency: "eur",
               product_data: {
-                name: `TRASHit — ${input.creditType === "standard" ? "Стандартни" : "Рециклиращи"} кредити (${input.total} бр.)`,
-                description: input.bonus > 0 ? `${input.credits} кредита + ${input.bonus} безплатни = ${input.total} общо` : `${input.credits} кредита`,
+                                name: `TRASHit — ${pkg.creditType === "standard" ? "Стандартни" : "Рециклиращи"} кредити (${pkg.total} бр.)`,
+                description: pkg.bonus > 0 ? `${pkg.credits} кредита + ${pkg.bonus} безплатни = ${pkg.total} общо` : `${pkg.credits} кредита`,
               },
               unit_amount: Math.round(finalPrice * 100), // price validated below, discount applied above
             },
@@ -1644,10 +1653,10 @@ export const appRouter = router({
             customer_email: ctx.user.email ?? "",
             customer_name: ctx.user.name ?? "",
             package_id: input.packageId,
-            credit_type: input.creditType,
-            credits: input.credits.toString(),
-            bonus: input.bonus.toString(),
-            total_credits: input.total.toString(),
+                        credit_type: pkg.creditType,
+            credits: pkg.credits.toString(),
+            bonus: pkg.bonus.toString(),
+            total_credits: pkg.total.toString(),
             promo_code_id: discount ? String(discount.promoCodeId) : "",
           },
         });
