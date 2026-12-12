@@ -150,10 +150,12 @@ export default function WasteDisposal() {
   const districtsForCity = districtsData?.filter(d => d.cityId === selectedCityId) ?? [];
   // Entrance access check (only when district, blok, vhod are filled)
   const normalizedVhod = vhod ? normalizeEntrance(vhod) : "";
-  const { data: entranceCheck } = trpc.entranceAccess.check.useQuery(
+    const { data: entranceCheck } = trpc.entranceAccess.check.useQuery(
     { district, blok, vhod: normalizedVhod },
     { enabled: !!(district && blok && normalizedVhod), refetchInterval: 10000 }
   );
+  // Заявка "с присъствие": клиентът потвърждава, че ще е вкъщи и ще отвори входа
+  const [onDemandAgreed, setOnDemandAgreed] = useState(false);
 
   // Auto-fill from profile
   useEffect(() => {
@@ -324,17 +326,29 @@ export default function WasteDisposal() {
         contactEmail: contactEmail || undefined,
       });
     }
-    // Check entrance access — block submission if not approved (skip for nonstandard/construction)
-if (selectedType !== "nonstandard" && selectedType !== "construction") {
-  if (district && blok && normalizedVhod && entranceCheck !== undefined && !entranceCheck.approved) {
-    toast.error(isBg
-      ? "За този вход все още нямаме осигурен достъп. Ще се свържем с вас скоро на посочения телефон/имейл, за да го осигурим."
-      : "We do not yet have access to this entrance. We will contact you shortly at the phone/email you provided to arrange it.",
-      { duration: 8000 }
-    );
-    return;
-  }
-}
+        // Check entrance access — без достъп: само "с присъствие" (ако кварталът го позволява)
+    let isOnDemand = false;
+    if (selectedType !== "nonstandard" && selectedType !== "construction") {
+      if (district && blok && normalizedVhod && entranceCheck !== undefined && !entranceCheck.approved) {
+        if (!entranceCheck.onDemandAllowed) {
+          toast.error(isBg
+            ? "За този вход все още нямаме осигурен достъп. Ще се свържем с вас скоро на посочения телефон/имейл, за да го осигурим."
+            : "We do not yet have access to this entrance. We will contact you shortly at the phone/email you provided to arrange it.",
+            { duration: 8000 }
+          );
+          return;
+        }
+        if (!contactPhone) {
+          toast.error(isBg ? "За заявка „с присъствие“ телефонът е задължителен." : "A phone number is required for a request with presence.");
+          return;
+        }
+        if (!onDemandAgreed) {
+          toast.error(isBg ? "Потвърдете, че ще сте вкъщи и ще отворите входната врата." : "Please confirm you'll be home to open the entrance door.");
+          return;
+        }
+        isOnDemand = true;
+      }
+    }
     createRequest.mutate({
       type: selectedType,
       quantity: (selectedType === "standard" || selectedType === "recycling") ? quantity : undefined,
@@ -350,7 +364,8 @@ if (selectedType !== "nonstandard" && selectedType !== "construction") {
       gpsLng: gpsLng ?? undefined,
       imageUrl: imageUrl || undefined,
       estimatedVolume: estimatedVolume || undefined,
-      estimatedVolumeDescription: estimatedVolumeDescription || undefined,
+            estimatedVolumeDescription: estimatedVolumeDescription || undefined,
+      accessMode: isOnDemand ? "on_demand" : undefined,
     });
   };
 
@@ -744,6 +759,41 @@ if (selectedType !== "nonstandard" && selectedType !== "construction") {
                 </div>
               </div>
             </div>
+
+            {/* Вход без постоянен достъп */}
+            {(selectedType === "standard" || selectedType === "recycling") && district && blok && normalizedVhod && entranceCheck && !entranceCheck.approved && (
+              entranceCheck.onDemandAllowed ? (
+                <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 space-y-3">
+                  <p className="text-sm font-semibold text-amber-900">
+                    {isBg ? "🔔 Нямаме постоянен достъп до този вход" : "🔔 We don't have permanent access to this entrance"}
+                  </p>
+                  <p className="text-sm text-amber-900">
+                    {isBg
+                      ? "Можете да поръчате с присъствие: когато работникът е пред входа, ще получите известие и обаждане, а Вие отваряте входната врата."
+                      : "You can order with presence: when the worker is at the entrance, you'll get a notification and a call, and you open the door."}
+                  </p>
+                  <label className="flex items-start gap-2 text-sm text-amber-900 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      className="mt-1 w-4 h-4"
+                      checked={onDemandAgreed}
+                      onChange={e => setOnDemandAgreed(e.target.checked)}
+                    />
+                    <span>
+                      {isBg
+                        ? "Ще съм вкъщи в избрания часови прозорец и ще отворя входната врата. Телефонът ми е верен."
+                        : "I'll be home during the chosen time window and will open the entrance door. My phone number is correct."}
+                    </span>
+                  </label>
+                </div>
+              ) : (
+                <div className="rounded-2xl border border-gray-200 bg-gray-50 p-4 text-sm text-gray-700">
+                  {isBg
+                    ? "За този вход все още нямаме осигурен достъп. След като изпратите формата, ще се свържем с Вас, за да го осигурим."
+                    : "We don't have access to this entrance yet. After you submit, we'll contact you to arrange it."}
+                </div>
+              )
+            )}
 
             {/* GPS */}
             <div className="space-y-1.5">
