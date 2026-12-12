@@ -167,12 +167,17 @@ export default function WasteDisposal() {
       if (profile.addressKvartal) setDistrict(profile.addressKvartal);
       if (profile.phone) setContactPhone(profile.phone);
       if (profile.email) setContactEmail(profile.email);
+            // Град: първо по име от профила; ако липсва — по квартала (всеки квартал знае своя град)
+      let cityId: number | null = null;
       if (profile.addressCity && citiesData) {
-        const matchedCity = citiesData.find(c => c.name === profile.addressCity);
-        if (matchedCity) setSelectedCityId(matchedCity.id);
+        cityId = citiesData.find(c => c.name === profile.addressCity)?.id ?? null;
       }
+      if (!cityId && profile.addressKvartal && districtsData) {
+        cityId = districtsData.find(d => d.name === profile.addressKvartal)?.cityId ?? null;
+      }
+      if (cityId) setSelectedCityId(cityId);
     }
-  }, [profile, citiesData]);
+  }, [profile, citiesData, districtsData]);
 
   const updateProfile = trpc.users.updateProfile.useMutation();
 
