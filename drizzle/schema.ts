@@ -137,7 +137,9 @@ export const districts = mysqlTable("districts", {
   id: int("id").autoincrement().primaryKey(),
   cityId: int("cityId").notNull(),
   name: varchar("name", { length: 128 }).notNull(),
-  isActive: boolean("isActive").default(true).notNull(),
+    isActive: boolean("isActive").default(true).notNull(),
+  /** Позволени ли са заявки "с присъствие" (без постоянен достъп до входа) */
+  allowOnDemand: boolean("allowOnDemand").default(false).notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
@@ -186,8 +188,10 @@ export const requests = mysqlTable("requests", {
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
   completedAt: timestamp("completedAt"),
-  /** Nullable — snapshot of the promo code used at time of request, if any */
+    /** Nullable — snapshot of the promo code used at time of request, if any */
   promoCodeId: int("promoCodeId"),
+  /** Достъп до входа: постоянен или "с присъствие" (клиентът отваря) */
+  accessMode: mysqlEnum("accessMode", ["permanent", "on_demand"]).default("permanent").notNull(),
 });
 
 export type Request = typeof requests.$inferSelect;
