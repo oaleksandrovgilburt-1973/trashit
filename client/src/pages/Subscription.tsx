@@ -134,6 +134,7 @@ export default function Subscription() {
       toast.success(isBg ? "Абонаментът е активиран успешно!" : "Subscription activated successfully!");
       activeSubQ.refetch();
       allSubsQ.refetch();
+      setTimeout(() => { activeSubQ.refetch(); allSubsQ.refetch(); }, 4000);
       window.history.replaceState({}, "", "/subscription");
     }
   }, [subSuccess]);
@@ -394,7 +395,7 @@ export default function Subscription() {
             const fmt = (s: string) => s.split("-").reverse().join(".");
             const preview = countMissedVisits((activeSub as any).visitDays ?? "all", pauseFrom, pauseUntil);
             // Абонаменти от админа (без Stripe) — без бутон за пауза
-            if (!(activeSub as any).stripeCustomerId) return null;
+            if (!(activeSub as any).stripeSubscriptionId) return null;
             if (isPaused) {
               return (
                 <div className="mt-4 rounded-xl border border-amber-300 bg-amber-50 p-3 space-y-2">
@@ -799,10 +800,10 @@ export default function Subscription() {
         )}
 
         {/* Subscription history */}
-        {allSubs.filter(s => s.status !== "active").length > 0 && (
+        {allSubs.filter(s => s.status !== "active" && s.status !== "pending_payment").length > 0 && (
           <div className="space-y-3">
             <p className="text-sm font-semibold text-muted-foreground">{isBg ? "История на абонаменти" : "Subscription history"}</p>
-            {allSubs.filter(s => s.status !== "active").map(sub => (
+            {allSubs.filter(s => s.status !== "active" && s.status !== "pending_payment").map(sub => (
               <div key={sub.id} className="rounded-2xl border border-border p-4 space-y-1">
                 <div className="flex items-center justify-between">
                   <span className="text-sm font-medium">{TYPE_LABELS[sub.type]} — {sub.visits} {isBg ? "посещения" : "visits"}</span>

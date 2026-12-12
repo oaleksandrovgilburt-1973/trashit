@@ -3288,7 +3288,7 @@ export const appRouter = router({
         if (!sub || sub.userOpenId !== ctx.user.openId) throw new TRPCError({ code: "NOT_FOUND", message: "Абонаментът не е намерен." });
                 if (sub.status !== "active") throw new TRPCError({ code: "BAD_REQUEST", message: "Абонаментът не е активен." });
         // Абонаменти, създадени от админа (без Stripe), засега не могат да се паузират
-        if (!sub.stripeCustomerId) {
+        if (!sub.stripeSubscriptionId) {
           throw new TRPCError({ code: "BAD_REQUEST", message: "Този абонамент не може да бъде паузиран. За въпроси: 0888 418 024." });
         }
         const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Sofia", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
@@ -3464,13 +3464,13 @@ export const appRouter = router({
           vhod: input.vhod,
           etaj: input.etaj,
           apartament: input.apartament,
-          status: "active",
+          status: "pending_payment", // става "active" едва когато Stripe потвърди плащането (webhook)
           stripeCustomerId: customerId,
           autoRenew: input.autoRenew,
         });
         // Telegram: notify subscriptions channel
         sendTelegramMessage(TELEGRAM_CHATS.subscriptions,
-          `📅 <b>Нов абонамент #${subId}</b>\nПотребител: ${ctx.user.name ?? ctx.user.email ?? ctx.user.openId}\nТип: ${input.type} — ${input.visits} посещения/мес.\nАдрес: ${input.district}, Бл. ${input.blok}, Вх. ${input.vhod}\nСлот: ${input.timeSlot === "morning" ? "08:00–12:00" : "20:00–00:00"}${input.visits === "15" ? `\nДати: ${input.visitDays === "even" ? "Четни" : "Нечетни"}` : ""}`
+          `⏳ <b>Нов абонамент #${subId} (очаква плащане)</b>\nПотребител: ${ctx.user.name ?? ctx.user.email ?? ctx.user.openId}\nТип: ${input.type} — ${input.visits} посещения/мес.\nАдрес: ${input.district}, Бл. ${input.blok}, Вх. ${input.vhod}\nСлот: ${input.timeSlot === "morning" ? "08:00–12:00" : "20:00–00:00"}${input.visits === "15" ? `\nДати: ${input.visitDays === "even" ? "Четни" : "Нечетни"}` : ""}`
         ).catch(() => {});
         const session = await stripe.checkout.sessions.create({
           mode: "subscription",

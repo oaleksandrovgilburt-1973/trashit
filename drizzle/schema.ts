@@ -397,7 +397,7 @@ export const subscriptions = mysqlTable("subscriptions", {
   vhod: varchar("vhod", { length: 32 }).notNull(),
   etaj: varchar("etaj", { length: 16 }),
   apartament: varchar("apartament", { length: 16 }),
-  status: mysqlEnum("status", ["active", "cancelled", "expired"]).default("active").notNull(),
+  status: mysqlEnum("status", ["active", "cancelled", "expired", "pending_payment"]).default("active").notNull(),
   stripeSubscriptionId: varchar("stripeSubscriptionId", { length: 256 }),
   stripeCustomerId: varchar("stripeCustomerId", { length: 256 }),
   autoRenew: boolean("autoRenew").default(true).notNull(),
