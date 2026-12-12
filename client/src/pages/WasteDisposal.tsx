@@ -80,6 +80,14 @@ const WASTE_TYPES: WasteTypeCard[] = [
   },
 ];
 
+// Кога ще е посещението, ако заявката се подаде СЕГА (08:00–17:59 → вечер; 18:00–07:59 → сутрин)
+function getVisitWindowText(isBg: boolean): string {
+  const h = new Date().getHours();
+  if (h >= 8 && h < 18) return isBg ? "днес между 18:00 и 22:00" : "today between 18:00 and 22:00";
+  if (h >= 18) return isBg ? "утре между 08:00 и 12:00" : "tomorrow between 08:00 and 12:00";
+  return isBg ? "днес между 08:00 и 12:00" : "today between 08:00 and 12:00";
+}
+
 export default function WasteDisposal() {
   const [, navigate] = useLocation();
   const search = useSearch();
@@ -840,6 +848,16 @@ export default function WasteDisposal() {
               <Input value={contactEmail} onChange={e => setContactEmail(e.target.value)} placeholder={isBg ? "Имейл" : "Email"} type="email" className="rounded-xl" />
             </div>
 
+                        {(selectedType === "standard" || selectedType === "recycling") && (
+              <div className="flex items-center gap-2 rounded-xl bg-blue-50 border border-blue-100 px-3 py-2 text-sm text-blue-800">
+                <span>🕒</span>
+                <span>
+                  {isBg
+                    ? <>Ако подадете заявката сега, очаквайте посещение <b>{getVisitWindowText(isBg)}</b>.</>
+                    : <>If you submit now, expect a visit <b>{getVisitWindowText(isBg)}</b>.</>}
+                </span>
+              </div>
+            )}
             <Button
               type="submit"
               disabled={createRequest.isPending}
