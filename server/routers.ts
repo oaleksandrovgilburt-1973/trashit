@@ -33,7 +33,8 @@ import {
   // Requests
   createRequest, getRequestsByUser, getAllRequests, getMatchingPendingRequest, addQuantityToRequest,
   getPendingRequests, getRequestById,
-  completeRequest, completeRequestPendingPayment, completeRequestsByEntrance, cancelRequest, updateRequestProblem, updateRequestStatus,
+    completeRequest, completeRequestPendingPayment, completeRequestsByEntrance, cancelRequest, updateRequestProblem, updateRequestStatus,
+  getActiveRequestsByEntrance,
   // Cleaning
   createCleaningRequest, getCleaningRequestsByUser, getAllCleaningRequests,
   updateCleaningRequestStatus,
@@ -88,6 +89,9 @@ const MAX_WORKER_DEVICES = 4;
 const WORKER_SESSION_COOKIE = "trashit_worker_session";
 const ADMIN_SESSION_COOKIE = "trashit_admin_session";
 const PARTNER_SESSION_COOKIE = "trashit_partner_session";
+// "Тръгвам натам": кога за последно е известен даден вход (едно известие на вход на 3 часа)
+const entranceOnTheWayLog = new Map<string, number>();
+const ON_THE_WAY_COOLDOWN = 3 * 60 * 60 * 1000;
 
 // ─── In-memory rate limiters ──────────────────────────────────────────────────
 /** requests.create: max 15 per IP per hour */
@@ -2300,9 +2304,57 @@ export const appRouter = router({
           input.district, input.blok, input.vhod,
           worker.openId, worker.id
         );
-        // Auto-release the claim after completing the entrance
+                // Auto-release the claim after completing the entrance
         await unclaimEntrance(worker.openId, input.district, input.blok, input.vhod);
         return { success: true, count };
+      }),
+    // Worker: "Тръгвам натам" — известява клиентите с активни заявки във входа
+    notifyOnTheWay: publicProcedure
+      .input(z.object({
+        deviceToken: z.string(),
+        district: z.string(),
+        blok: z.string(),
+        vhod: z.string(),
+      }))
+      .mutation(async ({ input }) => {
+        const session = await getWorkerSession(input.deviceToken);
+        if (!session) throw new TRPCError({ code: "UNAUTHORIZED", message: "Невалидна сесия." });
+        const allWorkers = await getAllWorkers();
+        const worker = allWorkers.find(w => w.id === session.workerId);
+        if (!worker) throw new TRPCError({ code: "NOT_FOUND", message: "Работникът не е намерен." });
+        const assignment = await getAssignmentByEntrance(input.district, input.blok, input.vhod);
+        if (assignment && assignment.workerOpenId !== worker.openId) {
+          throw new TRPCError({ code: "FORBIDDEN", message: "Входът е приет от друг работник." });
+        }
+        const key = `${input.district}|${input.blok}|${input.vhod}`;
+        const last = entranceOnTheWayLog.get(key);
+        if (last && Date.now() - last < ON_THE_WAY_COOLDOWN) {
+          return { success: true, notified: 0, alreadyAt: last };
+        }
+        const active = await getActiveRequestsByEntrance(input.district, input.blok, input.vhod);
+        const clientIds = Array.from(new Set(active.map(r => r.userOpenId).filter(Boolean)));
+        const title = "🚶 Работникът тръгна към Вашия вход";
+        const body = "Оставете торбата пред вратата.";
+        let notified = 0;
+        for (const openId of clientIds) {
+          const client = await getUserByOpenId(openId);
+          if (client?.fcmToken) {
+            await sendPushNotification(client.fcmToken, {
+              title, body, data: { type: "on_the_way" },
+            }).catch(() => false);
+          }
+          const subs = await getPushSubscriptionsByOwner(openId);
+          for (const sub of subs) {
+            sendWebPush(
+              { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+              { title, body, url: "/" }
+            ).catch(() => {});
+          }
+          notified++;
+        }
+        const now = Date.now();
+        entranceOnTheWayLog.set(key, now);
+        return { success: true, notified, alreadyAt: now };
       }),
     // Worker: report a problem using deviceToken
     reportProblem: publicProcedure

@@ -1327,10 +1327,26 @@ export async function getAssignmentByEntrance(
 ): Promise<WorkerAssignment | null> {
   const db = await getDb();
   if (!db) return null;
-  const rows = await db.select().from(workerAssignments)
+    const rows = await db.select().from(workerAssignments)
     .where(and(eq(workerAssignments.district, district), eq(workerAssignments.blok, blok), eq(workerAssignments.vhod, vhod)))
     .limit(1);
   return rows[0] ?? null;
+}
+
+// Активни стандартни/рециклиращи заявки във вход (същите, които "Приключи входа" приключва)
+export async function getActiveRequestsByEntrance(
+  district: string, blok: string, vhod: string,
+): Promise<typeof requests.$inferSelect[]> {
+  const db = await getDb();
+  if (!db) return [];
+  const { notInArray } = await import("drizzle-orm");
+  return db.select().from(requests).where(and(
+    eq(requests.district, district),
+    eq(requests.blok, blok),
+    eq(requests.vhod, vhod),
+    inArray(requests.status, ["pending", "assigned"]),
+    notInArray(requests.type, ["nonstandard", "construction"]),
+  ));
 }
 
 // ─── Cleanup ──────────────────────────────────────────────────────────────────

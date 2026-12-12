@@ -1424,11 +1424,31 @@ function WorkerAssignmentsTab({ deviceToken }: { deviceToken: string }) {
     onError: (e) => toast.error(e.message),
   });
 
-  const completeEntranceMutation = trpc.workerDistricts.completeEntrance.useMutation({
+    const completeEntranceMutation = trpc.workerDistricts.completeEntrance.useMutation({
     onSuccess: (data) => {
       const count = (data as any).count ?? 0;
       toast.success(isBg ? `Приключени ${count} заявки!` : `Completed ${count} requests!`);
       refetch();
+    },
+    onError: (e) => toast.error(e.message),
+  });
+
+    const completeMutation = trpc.workerDistricts.completeRequest.useMutation({
+    onSuccess: () => { toast.success(isBg ? "Заявката е приключена!" : "Request completed!"); refetch(); },
+    onError: (e) => toast.error(e.message),
+  });
+
+  // "Тръгвам натам" — кога е известен всеки вход (ключ: квартал|блок|вход)
+  const [notifiedAt, setNotifiedAt] = useState<Record<string, number>>({});
+  const onTheWayMutation = trpc.workerDistricts.notifyOnTheWay.useMutation({
+    onSuccess: (data, vars) => {
+      const key = `${vars.district}|${vars.blok}|${vars.vhod}`;
+      setNotifiedAt(prev => ({ ...prev, [key]: data.alreadyAt ?? Date.now() }));
+      if (data.notified > 0) {
+        toast.success(isBg ? `Известени клиенти: ${data.notified}` : `Clients notified: ${data.notified}`);
+      } else {
+        toast.info(isBg ? "Няма нови клиенти за известяване." : "No new clients to notify.");
+      }
     },
     onError: (e) => toast.error(e.message),
   });
@@ -1476,7 +1496,24 @@ function WorkerAssignmentsTab({ deviceToken }: { deviceToken: string }) {
                   )}
                 </p>
               </div>
-              <div className="flex gap-2">
+                            <div className="flex gap-2 flex-wrap justify-end">
+                {reqs.some(r => r.type === "standard" || r.type === "recycling") && (() => {
+                  const key = `${a.district}|${a.blok}|${a.vhod}`;
+                  const at = notifiedAt[key];
+                  return (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="rounded-xl text-xs border-blue-200 text-blue-700 hover:bg-blue-50 h-8 px-3"
+                      disabled={onTheWayMutation.isPending || !!at}
+                      onClick={() => onTheWayMutation.mutate({ district: a.district, blok: a.blok, vhod: a.vhod, deviceToken })}
+                    >
+                      {at
+                        ? `✓ ${new Date(at).toLocaleTimeString("bg-BG", { hour: "2-digit", minute: "2-digit" })}`
+                        : (isBg ? "🚶 Тръгвам" : "🚶 On my way")}
+                    </Button>
+                  );
+                })()}
                 {reqs.some(r => r.type === "standard" || r.type === "recycling") && (
                   <Button
                     size="sm"
