@@ -45,6 +45,7 @@ interface Request {
   etaj: string;
   apartament: string;
   contactPhone: string | null;
+  accessMode?: "permanent" | "on_demand";
   contactEmail: string | null;
   gpsLat: string | null;
   gpsLng: string | null;
@@ -395,6 +396,11 @@ function RequestCard({
           <Badge variant="outline" className="text-xs">
             {isBg ? `Ет. ${req.etaj}, Ап. ${req.apartament}` : `Fl. ${req.etaj}, Apt. ${req.apartament}`}
           </Badge>
+          {req.accessMode === "on_demand" && (
+            <Badge className="text-xs bg-amber-100 text-amber-800 font-bold">
+              {isBg ? "🔔 С присъствие" : "🔔 With presence"}
+            </Badge>
+          )}
           {(req.type === "standard" || req.type === "recycling") && req.creditsUsed && parseFloat(req.creditsUsed) > 1 && (
             <Badge className="text-xs bg-orange-100 text-orange-700 font-bold">
               {isBg ? `${parseFloat(req.creditsUsed)} плика!` : `${parseFloat(req.creditsUsed)} bags!`}
@@ -1447,7 +1453,19 @@ function WorkerAssignmentsTab({ deviceToken }: { deviceToken: string }) {
       if (data.notified > 0) {
         toast.success(isBg ? `Известени клиенти: ${data.notified}` : `Clients notified: ${data.notified}`);
       } else {
-        toast.info(isBg ? "Няма нови клиенти за известяване." : "No new clients to notify.");
+                toast.info(isBg ? "Няма нови клиенти за известяване." : "No new clients to notify.");
+      }
+    },
+    onError: (e) => toast.error(e.message),
+  });
+
+  // "Пред входа съм" — за заявки с присъствие
+  const atEntranceMutation = trpc.workerDistricts.notifyAtEntrance.useMutation({
+    onSuccess: (data) => {
+      if (data.sent) {
+        toast.success(isBg ? "Клиентът е известен да отвори." : "Client notified to open.");
+      } else {
+        toast.info(isBg ? "Вече е известен преди малко. Опитайте след 2 минути или се обадете." : "Already notified. Try again in 2 minutes or call.");
       }
     },
     onError: (e) => toast.error(e.message),
@@ -1560,6 +1578,32 @@ function WorkerAssignmentsTab({ deviceToken }: { deviceToken: string }) {
                         {new Date(req.createdAt).toLocaleDateString(isBg ? "bg-BG" : "en-GB")}
                       </span>
                     </div>
+                    {req.accessMode === "on_demand" && (
+                      <div className="flex items-center gap-2 flex-wrap bg-amber-50 border border-amber-200 rounded-lg px-2 py-1.5">
+                        <span className="text-xs font-bold text-amber-800">
+                          {isBg ? "🔔 С присъствие: клиентът отваря входа" : "🔔 With presence: client opens the door"}
+                        </span>
+                        <div className="flex gap-2 ml-auto">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="rounded-xl text-xs h-7 px-2 border-amber-300 text-amber-800 hover:bg-amber-100"
+                            disabled={atEntranceMutation.isPending}
+                            onClick={() => atEntranceMutation.mutate({ deviceToken, requestId: req.id })}
+                          >
+                            {isBg ? "Пред входа съм" : "I'm at the door"}
+                          </Button>
+                          {req.contactPhone && (
+                            <a href={`tel:${req.contactPhone}`}>
+                              <Button size="sm" variant="outline" className="rounded-xl text-xs h-7 px-2">
+                                <Phone className="w-3 h-3 mr-1" />
+                                {isBg ? "Обади се" : "Call"}
+                              </Button>
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                    )}
                     {req.hasProblem && req.problemDescription && (
                       <p className="text-xs font-semibold text-red-600 bg-red-100 rounded-lg px-2 py-1">⚠️ {req.problemDescription}</p>
                     )}
