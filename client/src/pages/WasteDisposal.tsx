@@ -834,7 +834,9 @@ export default function WasteDisposal() {
             >
               {createRequest.isPending
                 ? <><Loader2 className="w-5 h-5 mr-2 animate-spin" />{isBg ? "Изпращане..." : "Submitting..."}</>
-                : (isBg ? "Подай заявка" : "Submit Request")}
+                : ((selectedType === "standard" || selectedType === "recycling") && entranceCheck && !entranceCheck.approved && entranceCheck.onDemandAllowed
+                    ? (isBg ? "Подай заявка с присъствие" : "Submit request with presence")
+                    : (isBg ? "Подай заявка" : "Submit Request"))}
             </Button>
           </form>
           </div>
