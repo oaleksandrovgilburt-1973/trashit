@@ -424,7 +424,11 @@ function DistrictsTab() {
     onSuccess: () => { toast.success("Кварталът е добавен"); setNewDistrict(""); refetch(); },
     onError: (e: any) => toast.error(e.message),
   });
-  const del = trpc.districts.delete.useMutation({ onSuccess: () => { toast.success("Изтрит"); refetch(); }, onError: (e: any) => toast.error(e.message) });
+    const del = trpc.districts.delete.useMutation({ onSuccess: () => { toast.success("Изтрит"); refetch(); }, onError: (e: any) => toast.error(e.message) });
+  const setOnDemand = trpc.districts.setOnDemand.useMutation({
+    onSuccess: (_d, vars) => { toast.success(vars.allowOnDemand ? "🔔 Заявки с присъствие: ВКЛЮЧЕНИ" : "Заявки с присъствие: изключени"); refetch(); },
+    onError: (e: any) => toast.error(e.message),
+  });
 
   useEffect(() => {
     if (!selectedCityId && citiesData && citiesData.length > 0) {
@@ -505,6 +509,13 @@ function DistrictsTab() {
               <div className={`w-2.5 h-2.5 rounded-full flex-shrink-0 ${district.isActive ? "bg-green-500" : "bg-red-400"}`} />
               <span className="text-sm font-medium truncate">{district.name}</span>
             </div>
+            <button
+              onClick={e => { e.stopPropagation(); setOnDemand.mutate({ id: district.id, allowOnDemand: !district.allowOnDemand }); }}
+              title={district.allowOnDemand ? "Заявки с присъствие: ВКЛ. (натисни за изключване)" : "Заявки с присъствие: изкл. (натисни за включване)"}
+              className={`ml-auto mr-1 text-xs px-1.5 py-0.5 rounded-lg flex-shrink-0 ${district.allowOnDemand ? "bg-amber-200 text-amber-900" : "bg-white/70 text-gray-300"}`}
+            >
+              🔔
+            </button>
             <button onClick={e => { e.stopPropagation(); if (confirm("Изтрий квартала?")) del.mutate({ id: district.id }); }}
               className="ml-1 text-gray-400 hover:text-red-500 flex-shrink-0">
               <Trash2 className="w-3.5 h-3.5" />
@@ -1143,6 +1154,9 @@ function RequestsTab() {
                             <div className="flex items-center justify-between">
                               <span className={r.hasProblem ? 'text-red-700 font-medium' : 'text-gray-700'}>
                                 {r.hasProblem && '⚠️ '}Ап. {r.apartament}
+                                {(r as any).accessMode === "on_demand" && (
+                                  <span className="ml-1 text-xs font-bold text-amber-700">🔔 С присъствие</span>
+                                )}
                               </span>
                               <div className="flex items-center gap-2">
                                 <Badge variant="outline" className="text-xs">{typeLabel[r.type] ?? r.type}</Badge>
