@@ -1,4 +1,5 @@
 import React, { useEffect } from "react";
+import { getVisitWindowText } from "@shared/sessions";
 import { useLocation } from "wouter";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
@@ -29,14 +30,10 @@ const STATUS_LABELS: Record<string, { bg: string; en: string; icon: React.ReactN
   paid: { bg: "Платено", en: "Paid", icon: <CheckCircle2 className="w-4 h-4" />, color: "bg-emerald-100 text-emerald-700" },
 };
 function getExpectedSession(createdAt: string | Date, isBg: boolean): string {
-  const hour = new Date(createdAt).getHours();
-  // 08:00–17:59 -> вечерна сесия (след 18:00)
-  // 18:00–07:59 -> сутрешна сесия (след 08:00)
-  const isEveningSession = hour >= 8 && hour < 18;
-  if (isEveningSession) {
-    return isBg ? "Очаквайте посещение след 18:00 ч." : "Expect a visit after 6:00 PM";
-  }
-  return isBg ? "Очаквайте посещение след 08:00 ч." : "Expect a visit after 8:00 AM";
+  // Правилото за вълните е в shared/sessions.ts
+  return isBg
+    ? `Очаквайте посещение ${getVisitWindowText(createdAt, isBg)}`
+    : `Expect a visit ${getVisitWindowText(createdAt, isBg)}`;
 }
 /** Bidirectional chat panel for client */
 function ClientChatPanel({ requestId, isBg }: { requestId: number; isBg: boolean }) {

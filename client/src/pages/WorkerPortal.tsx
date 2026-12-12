@@ -1,5 +1,6 @@
 ﻿import React, { useState, useEffect, useRef, useMemo } from "react";
 import { useLocation } from "wouter";
+import { getVisitWave, getVisitWaveLabel } from "@shared/sessions";
 import { trpc } from "@/lib/trpc";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { Button } from "@/components/ui/button";
@@ -350,13 +351,10 @@ function WorkerChatPanel({ requestId, deviceToken, isBg }: { requestId: number; 
 
 // ─── Request Card ─────────────────────────────────────────────────────────────
 function getSessionInfo(createdAt: string | Date, isBg: boolean): { label: string; isEvening: boolean } {
-  const hour = new Date(createdAt).getHours();
-  const isEvening = hour >= 8 && hour < 18;
+  // Вълните (Сутрин 1/2, Вечер 1/2) са в shared/sessions.ts
   return {
-    isEvening,
-    label: isEvening
-      ? (isBg ? "🌙 Вечерна сесия" : "🌙 Evening session")
-      : (isBg ? "☀️ Сутрешна сесия" : "☀️ Morning session"),
+    isEvening: getVisitWave(createdAt).session === "evening",
+    label: getVisitWaveLabel(createdAt, isBg),
   };
 }
 function RequestCard({
@@ -665,8 +663,7 @@ function GroupedRequestsView({ deviceToken }: { deviceToken: string }) {
         if (sessionFilter !== "all") {
           visibleReqs = visibleReqs.filter(r => {
             if (r.type !== "standard" && r.type !== "recycling") return true;
-            const hour = new Date(r.createdAt).getHours();
-            const isEvening = hour >= 8 && hour < 18;
+            const isEvening = getVisitWave(r.createdAt).session === "evening";
             return sessionFilter === "evening" ? isEvening : !isEvening;
           });
         }

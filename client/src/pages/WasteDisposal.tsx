@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { getVisitWindowText as sharedVisitWindowText } from "@shared/sessions";
 import { useLocation, useSearch } from "wouter";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
@@ -80,12 +81,9 @@ const WASTE_TYPES: WasteTypeCard[] = [
   },
 ];
 
-// Кога ще е посещението, ако заявката се подаде СЕГА (08:00–17:59 → вечер; 18:00–07:59 → сутрин)
+// Кога ще е посещението, ако заявката се подаде СЕГА (правилото е в shared/sessions.ts)
 function getVisitWindowText(isBg: boolean): string {
-  const h = new Date().getHours();
-  if (h >= 8 && h < 18) return isBg ? "днес между 18:00 и 22:00" : "today between 18:00 and 22:00";
-  if (h >= 18) return isBg ? "утре между 08:00 и 12:00" : "tomorrow between 08:00 and 12:00";
-  return isBg ? "днес между 08:00 и 12:00" : "today between 08:00 and 12:00";
+  return sharedVisitWindowText(new Date(), isBg);
 }
 
 export default function WasteDisposal() {
@@ -793,17 +791,9 @@ export default function WasteDisposal() {
                       onChange={e => setOnDemandAgreed(e.target.checked)}
                     />
                     <span>
-                                            {(() => {
-                        const h = new Date().getHours();
-                        const when = h >= 8 && h < 18
-                          ? (isBg ? "днес между 18:00 и 22:00" : "today between 18:00 and 22:00")
-                          : h >= 18
-                            ? (isBg ? "утре между 08:00 и 12:00" : "tomorrow between 08:00 and 12:00")
-                            : (isBg ? "днес между 08:00 и 12:00" : "today between 08:00 and 12:00");
-                        return isBg
-                          ? `Ще съм вкъщи ${when} и ще отворя входната врата. Телефонът ми е верен.`
-                          : `I'll be home ${when} and will open the entrance door. My phone number is correct.`;
-                      })()}
+                                                                  {isBg
+                        ? `Ще съм вкъщи ${getVisitWindowText(isBg)} и ще отворя входната врата. Телефонът ми е верен.`
+                        : `I'll be home ${getVisitWindowText(isBg)} and will open the entrance door. My phone number is correct.`}
                     </span>
                   </label>
                 </div>
@@ -883,7 +873,9 @@ export default function WasteDisposal() {
               {isBg ? "Заявката е подадена!" : "Request submitted!"}
             </h2>
             <p className="text-gray-500 mb-8">
-              {isBg ? "Работник ще се свърже с вас скоро." : "A worker will contact you soon."}
+              {isBg
+                ? `Очаквайте посещение ${getVisitWindowText(isBg)}. Оставете торбата пред вратата — ще получите известие, когато работникът тръгне към Вас.`
+                : `Expect a visit ${getVisitWindowText(isBg)}. Leave the bag outside your door — you'll be notified when the worker is on the way.`}
             </p>
 
             {/* Save address prompt */}

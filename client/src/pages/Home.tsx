@@ -1,4 +1,5 @@
 import { useAuth } from "@/_core/hooks/useAuth";
+import { getVisitWindowText } from "@shared/sessions";
 import { useLanguage } from "@/contexts/LanguageContext";
 import MainLayout from "@/components/MainLayout";
 import { Trash2, Sparkles, LogIn, UserPlus, ChevronRight, Leaf, User, CreditCard, Recycle, LogOut, Bell, BellOff, Package, HardHat, Building2, Home as HomeIcon, MoreHorizontal, CalendarDays, X, AlertTriangle, MapPin, Clock, CheckCircle } from "lucide-react";
@@ -99,13 +100,10 @@ export default function Home() {
     if (type === "nonstandard" || type === "construction") return <Package className="w-4 h-4 text-orange-500 shrink-0" />;
     return <Trash2 className="w-4 h-4 text-primary shrink-0" />;
   };
-  const getReqSessionLabel = (createdAt: string | Date) => {
-    const hour = new Date(createdAt).getHours();
-    const isEvening = hour >= 8 && hour < 18;
-    return isEvening
-      ? (isBg ? "Очаквайте посещение след 18:00 ч." : "Expect a visit after 6:00 PM")
-      : (isBg ? "Очаквайте посещение след 08:00 ч." : "Expect a visit after 8:00 AM");
-  };
+    const getReqSessionLabel = (createdAt: string | Date) =>
+    isBg
+      ? `Очаквайте посещение ${getVisitWindowText(createdAt, isBg)}`
+      : `Expect a visit ${getVisitWindowText(createdAt, isBg)}`;
   const services = [
     { href: "/waste-disposal?type=standard", key: "standard", icon: <Trash2 className="w-6 h-6 text-primary" />, label: t.serviceStandard, active: true },
     { href: "/waste-disposal?type=recycling", key: "recycling", icon: <Recycle className="w-6 h-6 text-primary" />, label: t.serviceRecycling, active: true },
