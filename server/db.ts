@@ -1115,8 +1115,25 @@ export async function markVisitCompleted(visitId: number, workerId: number, work
 export async function createDailyVisitsForSubscription(subscriptionId: number, today: string): Promise<void> {
   const db = await getDb();
   if (!db) return;
-  const sub = await getSubscriptionById(subscriptionId);
+    const sub = await getSubscriptionById(subscriptionId);
   if (!sub || sub.status !== "active") return;
+  // Пауза: вместо посещение — 1 кредит от същия вид (веднъж на ден, без двойно даване)
+  if (sub.pausedFrom && sub.pausedUntil && today >= sub.pausedFrom && today <= sub.pausedUntil) {
+    if (!sub.pauseCreditedThrough || today > sub.pauseCreditedThrough) {
+      const user = await getUserByOpenId(sub.userOpenId);
+      if (user) {
+        if (sub.type === "standard") {
+          const v = (parseFloat(user.creditsStandard ?? "0") + 1).toFixed(2);
+          await db.update(users).set({ creditsStandard: v }).where(eq(users.openId, sub.userOpenId));
+        } else {
+          const v = (parseFloat(user.creditsRecycling ?? "0") + 1).toFixed(2);
+          await db.update(users).set({ creditsRecycling: v }).where(eq(users.openId, sub.userOpenId));
+        }
+      }
+      await db.update(subscriptions).set({ pauseCreditedThrough: today }).where(eq(subscriptions.id, subscriptionId));
+    }
+    return;
+  }
   const existing = await db.select().from(subscriptionVisits)
     .where(and(eq(subscriptionVisits.subscriptionId, subscriptionId), eq(subscriptionVisits.visitDate, today)));
   if (existing.length > 0) return;

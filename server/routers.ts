@@ -5,6 +5,7 @@ import { subscriptionVisits } from "../drizzle/schema";
 import bcrypt from "bcryptjs";
 import { nanoid } from "nanoid";
 import { COOKIE_NAME, ONE_YEAR_MS } from "@shared/const";
+import { countMissedVisits, daysInclusive, MAX_PAUSE_DAYS } from "@shared/pause";
 import { sdk } from "./_core/sdk";
 import { parse as parseCookies } from "cookie";
 import { getSessionCookieOptions, getAdminSessionCookieOptions } from "./_core/cookies";
@@ -3275,6 +3276,67 @@ export const appRouter = router({
   }),
 
   subscriptions: router({
+    // Клиент: пауза на абонамента за период (от утре, до 30 дни). За всеки пропуснат ден — 1 кредит.
+    pause: protectedProcedure
+      .input(z.object({
+        id: z.number(),
+        from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        until: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const sub = await getSubscriptionById(input.id);
+        if (!sub || sub.userOpenId !== ctx.user.openId) throw new TRPCError({ code: "NOT_FOUND", message: "Абонаментът не е намерен." });
+                if (sub.status !== "active") throw new TRPCError({ code: "BAD_REQUEST", message: "Абонаментът не е активен." });
+        // Абонаменти, създадени от админа (без Stripe), засега не могат да се паузират
+        if (!sub.stripeCustomerId) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Този абонамент не може да бъде паузиран. За въпроси: 0888 418 024." });
+        }
+        const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Sofia", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+        if (sub.pausedUntil && sub.pausedUntil >= today) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Абонаментът вече е на пауза. Първо го подновете." });
+        }
+        if (input.from <= today) throw new TRPCError({ code: "BAD_REQUEST", message: "Паузата може да започне най-рано от утре." });
+        if (input.until < input.from) throw new TRPCError({ code: "BAD_REQUEST", message: "Крайната дата трябва да е след началната." });
+        if (daysInclusive(input.from, input.until) > MAX_PAUSE_DAYS) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: `Паузата може да е най-много ${MAX_PAUSE_DAYS} дни.` });
+        }
+        const db = await getDb();
+        if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Няма връзка с базата." });
+        const { subscriptions: sTable } = await import("../drizzle/schema");
+        const { eq } = await import("drizzle-orm");
+        await db.update(sTable).set({ pausedFrom: input.from, pausedUntil: input.until }).where(eq(sTable.id, sub.id));
+        const missed = countMissedVisits((sub as any).visitDays ?? "all", input.from, input.until);
+        sendTelegramMessage(TELEGRAM_CHATS.subscriptions,
+          `⏸ <b>Пауза на абонамент #${sub.id}</b>\nОт ${input.from} до ${input.until}\nПропуснати посещения (кредити): ${missed}\nАдрес: ${sub.district}, Бл. ${sub.blok}, Вх. ${sub.vhod}`
+        ).catch(() => {});
+        return { success: true, missed };
+      }),
+    // Клиент: подновяване по-рано. Посещенията тръгват от утре; дадените кредити остават.
+    resume: protectedProcedure
+      .input(z.object({ id: z.number() }))
+      .mutation(async ({ ctx, input }) => {
+        const sub = await getSubscriptionById(input.id);
+        if (!sub || sub.userOpenId !== ctx.user.openId) throw new TRPCError({ code: "NOT_FOUND", message: "Абонаментът не е намерен." });
+        const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Sofia", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+        if (!sub.pausedFrom || !sub.pausedUntil || sub.pausedUntil < today) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Абонаментът не е на пауза." });
+        }
+        const db = await getDb();
+        if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Няма връзка с базата." });
+        const { subscriptions: sTable } = await import("../drizzle/schema");
+        const { eq } = await import("drizzle-orm");
+        if (sub.pausedFrom > today) {
+          // Паузата още не е започнала — просто я отменяме
+          await db.update(sTable).set({ pausedFrom: null, pausedUntil: null }).where(eq(sTable.id, sub.id));
+        } else {
+          // Паузата тече — приключва днес, от утре посещенията се връщат
+          await db.update(sTable).set({ pausedUntil: today }).where(eq(sTable.id, sub.id));
+        }
+        sendTelegramMessage(TELEGRAM_CHATS.subscriptions,
+          `▶️ <b>Подновен абонамент #${sub.id}</b>\nАдрес: ${sub.district}, Бл. ${sub.blok}, Вх. ${sub.vhod}`
+        ).catch(() => {});
+        return { success: true };
+      }),
     prices: publicProcedure.query(async () => {
       const s = await getAllSettings();
       return {

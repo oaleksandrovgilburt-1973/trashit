@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { useLocation } from "wouter";
+import { countMissedVisits, addDays, MAX_PAUSE_DAYS } from "@shared/pause";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { useLanguage } from "@/contexts/LanguageContext";
@@ -149,6 +150,30 @@ export default function Subscription() {
   });
 
   const utils = trpc.useUtils();
+  // Пауза на абонамента
+  const [showPause, setShowPause] = useState(false);
+  const [pauseFrom, setPauseFrom] = useState("");
+  const [pauseUntil, setPauseUntil] = useState("");
+  const pauseSub = trpc.subscriptions.pause.useMutation({
+    onSuccess: (d) => {
+      toast.success(isBg
+        ? `Абонаментът е на пауза. Ще получите ${d.missed} кредита за пропуснатите посещения.`
+        : `Subscription paused. You'll get ${d.missed} credits for the skipped visits.`);
+      setShowPause(false);
+      utils.subscriptions.myActive.invalidate();
+      utils.subscriptions.myNextVisit.invalidate();
+    },
+    onError: (e) => toast.error(e.message),
+  });
+  const resumeSub = trpc.subscriptions.resume.useMutation({
+    onSuccess: () => {
+      toast.success(isBg ? "Абонаментът е подновен. Посещенията продължават от утре." : "Subscription resumed. Visits continue from tomorrow.");
+      utils.subscriptions.myActive.invalidate();
+      utils.subscriptions.myNextVisit.invalidate();
+    },
+    onError: (e) => toast.error(e.message),
+  });
+
   const cancelSub = trpc.subscriptions.cancel.useMutation({
     onSuccess: () => {
       toast.success(isBg ? "Абонаментът е отказан." : "Subscription cancelled.");
@@ -358,6 +383,79 @@ export default function Subscription() {
                 </div>
               )}
             </div>
+
+          {/* Пауза на абонамента */}
+          {(() => {
+            const todayStr = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Sofia", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+            const tomorrow = addDays(todayStr, 1);
+            const pf = (activeSub as any).pausedFrom as string | null;
+            const pu = (activeSub as any).pausedUntil as string | null;
+            const isPaused = !!pf && !!pu && pu >= todayStr;
+            const fmt = (s: string) => s.split("-").reverse().join(".");
+            const preview = countMissedVisits((activeSub as any).visitDays ?? "all", pauseFrom, pauseUntil);
+            // Абонаменти от админа (без Stripe) — без бутон за пауза
+            if (!(activeSub as any).stripeCustomerId) return null;
+            if (isPaused) {
+              return (
+                <div className="mt-4 rounded-xl border border-amber-300 bg-amber-50 p-3 space-y-2">
+                  <p className="text-sm font-semibold text-amber-900">
+                    ⏸ {isBg ? `На пауза от ${fmt(pf!)} до ${fmt(pu!)}` : `Paused ${fmt(pf!)} – ${fmt(pu!)}`}
+                  </p>
+                  <p className="text-xs text-amber-900">
+                    {isBg ? "За всяко пропуснато посещение получавате 1 кредит." : "You get 1 credit for each skipped visit."}
+                  </p>
+                  <Button size="sm" variant="outline" className="rounded-xl" disabled={resumeSub.isPending}
+                    onClick={() => resumeSub.mutate({ id: activeSub.id })}>
+                    ▶️ {isBg ? "Поднови сега" : "Resume now"}
+                  </Button>
+                </div>
+              );
+            }
+            return (
+              <div className="mt-4">
+                {!showPause ? (
+                  <Button size="sm" variant="outline" className="rounded-xl"
+                    onClick={() => { setPauseFrom(tomorrow); setPauseUntil(addDays(tomorrow, 6)); setShowPause(true); }}>
+                    ⏸ {isBg ? "Пауза (почивка, отсъствие)" : "Pause (vacation, away)"}
+                  </Button>
+                ) : (
+                  <div className="rounded-xl border border-amber-200 bg-white p-3 space-y-3">
+                    <p className="text-sm font-semibold">⏸ {isBg ? "Пауза на абонамента" : "Pause subscription"}</p>
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="text-xs text-muted-foreground">
+                        {isBg ? "От" : "From"}
+                        <input type="date" min={tomorrow} value={pauseFrom}
+                          onChange={e => setPauseFrom(e.target.value)}
+                          className="mt-1 w-full rounded-lg border border-border px-2 py-1.5 text-sm text-foreground" />
+                      </label>
+                      <label className="text-xs text-muted-foreground">
+                        {isBg ? "До" : "Until"}
+                        <input type="date" min={pauseFrom || tomorrow}
+                          max={pauseFrom ? addDays(pauseFrom, MAX_PAUSE_DAYS - 1) : undefined}
+                          value={pauseUntil}
+                          onChange={e => setPauseUntil(e.target.value)}
+                          className="mt-1 w-full rounded-lg border border-border px-2 py-1.5 text-sm text-foreground" />
+                      </label>
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      {isBg
+                        ? <>Пропуснати посещения: <b>{preview}</b> → получавате <b>{preview} кредита</b>. Най-много {MAX_PAUSE_DAYS} дни.</>
+                        : <>Skipped visits: <b>{preview}</b> → you get <b>{preview} credits</b>. Up to {MAX_PAUSE_DAYS} days.</>}
+                    </p>
+                    <div className="flex gap-2">
+                      <Button size="sm" className="rounded-xl" disabled={pauseSub.isPending || !pauseFrom || !pauseUntil}
+                        onClick={() => pauseSub.mutate({ id: activeSub.id, from: pauseFrom, until: pauseUntil })}>
+                        {isBg ? "Потвърди паузата" : "Confirm pause"}
+                      </Button>
+                      <Button size="sm" variant="ghost" className="rounded-xl" onClick={() => setShowPause(false)}>
+                        {isBg ? "Отказ" : "Cancel"}
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {/* Upgrade options */}
           <div className="mt-4 pt-4 border-t border-green-200">

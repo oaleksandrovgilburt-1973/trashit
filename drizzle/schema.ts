@@ -406,8 +406,13 @@ export const subscriptions = mysqlTable("subscriptions", {
   currentPeriodEnd: timestamp("currentPeriodEnd"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
-  /** Nullable — snapshot of the promo code used at time of subscription, if any */
+    /** Nullable — snapshot of the promo code used at time of subscription, if any */
   promoCodeId: int("promoCodeId"),
+  /** Пауза (YYYY-MM-DD, включително) — посещенията не се създават, а за всеки пропуснат ден се дава 1 кредит */
+  pausedFrom: varchar("pausedFrom", { length: 10 }),
+  pausedUntil: varchar("pausedUntil", { length: 10 }),
+  /** До коя дата вече са дадени кредити за пауза (за да няма двойно даване) */
+  pauseCreditedThrough: varchar("pauseCreditedThrough", { length: 10 }),
 });
 export type Subscription = typeof subscriptions.$inferSelect;
 export type InsertSubscription = typeof subscriptions.$inferInsert;

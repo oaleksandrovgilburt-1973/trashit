@@ -2994,6 +2994,9 @@ function SubscriptionsTab() {
                     <div className="flex items-center gap-2 flex-wrap">
                       <Badge className={statusColor(sub.status)}>{sub.status === "active" ? "Активен" : "Неактивен"}</Badge>
                       <span className="text-sm font-semibold">{typeLabel(sub.type)} — {sub.visits} посещения/мес.</span>
+                      {(sub as any).pausedUntil && (sub as any).pausedUntil >= new Date().toISOString().slice(0, 10) && (
+                        <Badge className="bg-amber-100 text-amber-800 border-0 text-xs">⏸ Пауза до {(sub as any).pausedUntil.split("-").reverse().join(".")}</Badge>
+                      )}
                       <Badge variant="outline" className="text-xs">{slotLabel(sub.timeSlot)}</Badge>
                     </div>
                     <p className="text-sm text-gray-600">
@@ -3039,6 +3042,9 @@ function SubscriptionsTab() {
                     <div className="flex items-center gap-2 flex-wrap">
                       <Badge className={statusColor(sub.status)}>{sub.status === "cancelled" ? "Отказан" : "Изтекъл"}</Badge>
                       <span className="text-sm font-semibold">{typeLabel(sub.type)} — {sub.visits} посещения/мес.</span>
+                      {(sub as any).pausedUntil && (sub as any).pausedUntil >= new Date().toISOString().slice(0, 10) && (
+                        <Badge className="bg-amber-100 text-amber-800 border-0 text-xs">⏸ Пауза до {(sub as any).pausedUntil.split("-").reverse().join(".")}</Badge>
+                      )}
                     </div>
                     <p className="text-sm text-gray-600">{sub.district}, {sub.blok}, Вх. {sub.vhod}</p>
                     <p className="text-xs text-gray-400">
