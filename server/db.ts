@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { eq, and, asc, desc, gte, inArray, lt } from "drizzle-orm";
+import { eq, and, asc, desc, gte, inArray, lt, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
 import {
   InsertUser, users,
@@ -517,11 +517,40 @@ export async function completeRequestsByEntrance(
   return active;
 }
 
-export async function cancelRequest(id: number, userOpenId: string): Promise<void> {
+// ─── Кредити: атомарни операции (без двойно харчене/връщане при едновременни заявки) ───
+function affected(res: any): number {
+  return res?.affectedRows ?? res?.[0]?.affectedRows ?? 0;
+}
+/** Изважда кредити САМО ако има достатъчно. Връща true при успех. */
+export async function spendCredits(openId: string, type: "standard" | "recycling", amount: number): Promise<boolean> {
   const db = await getDb();
-  if (!db) return;
-  await db.update(requests).set({ status: "cancelled" })
-    .where(and(eq(requests.id, id), eq(requests.userOpenId, userOpenId)));
+  if (!db || amount <= 0) return false;
+  const amt = amount.toFixed(2);
+  const res = type === "standard"
+    ? await db.update(users).set({ creditsStandard: sql`${users.creditsStandard} - ${amt}` })
+        .where(and(eq(users.openId, openId), gte(users.creditsStandard, amt)))
+    : await db.update(users).set({ creditsRecycling: sql`${users.creditsRecycling} - ${amt}` })
+        .where(and(eq(users.openId, openId), gte(users.creditsRecycling, amt)));
+  return affected(res) > 0;
+}
+/** Добавя кредити (в една заявка към базата). */
+export async function addCredits(openId: string, type: "standard" | "recycling", amount: number): Promise<void> {
+  const db = await getDb();
+  if (!db || amount <= 0) return;
+  const amt = amount.toFixed(2);
+  if (type === "standard") {
+    await db.update(users).set({ creditsStandard: sql`${users.creditsStandard} + ${amt}` }).where(eq(users.openId, openId));
+  } else {
+    await db.update(users).set({ creditsRecycling: sql`${users.creditsRecycling} + ${amt}` }).where(eq(users.openId, openId));
+  }
+}
+/** Анулира САМО ако заявката още е отворена (чака/приета). Връща true, ако е анулирана сега. */
+export async function cancelRequest(id: number, userOpenId: string): Promise<boolean> {
+  const db = await getDb();
+  if (!db) return false;
+  const res = await db.update(requests).set({ status: "cancelled" })
+    .where(and(eq(requests.id, id), eq(requests.userOpenId, userOpenId), inArray(requests.status, ["pending", "assigned"])));
+  return affected(res) > 0;
 }
 export async function expireOldPendingRequests(): Promise<number> {
   const db = await getDb();
@@ -532,21 +561,14 @@ export async function expireOldPendingRequests(): Promise<number> {
     inArray(requests.type, ["standard", "recycling"]),
     lt(requests.createdAt, cutoff)
   ));
-  for (const r of stale) {
+    for (const r of stale) {
+    // Първо анулираме (само ако още чака) — така няма двойно връщане, ако клиентът анулира в същия момент
+    const res = await db.update(requests).set({ status: "cancelled" }).where(and(eq(requests.id, r.id), eq(requests.status, "pending")));
+    if (affected(res) === 0) continue;
     const refund = parseFloat(r.creditsUsed ?? "0");
-    if (refund > 0) {
-      const user = await getUserByOpenId(r.userOpenId);
-      if (user) {
-        if (r.creditType === "standard") {
-          const current = parseFloat(user.creditsStandard ?? "0");
-          await db.update(users).set({ creditsStandard: (current + refund).toFixed(2) }).where(eq(users.openId, r.userOpenId));
-        } else if (r.creditType === "recycling") {
-          const current = parseFloat(user.creditsRecycling ?? "0");
-          await db.update(users).set({ creditsRecycling: (current + refund).toFixed(2) }).where(eq(users.openId, r.userOpenId));
-        }
-      }
+    if (refund > 0 && (r.creditType === "standard" || r.creditType === "recycling")) {
+      await addCredits(r.userOpenId, r.creditType, refund);
     }
-    await db.update(requests).set({ status: "cancelled" }).where(eq(requests.id, r.id));
   }
   return stale.length;
 }

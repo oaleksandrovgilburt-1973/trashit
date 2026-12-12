@@ -34,7 +34,7 @@ import {
   // Requests
   createRequest, getRequestsByUser, getAllRequests, getMatchingPendingRequest, addQuantityToRequest,
   getPendingRequests, getRequestById,
-    completeRequest, completeRequestPendingPayment, completeRequestsByEntrance, cancelRequest, updateRequestProblem, updateRequestStatus,
+        completeRequest, completeRequestPendingPayment, completeRequestsByEntrance, cancelRequest, spendCredits, addCredits, updateRequestProblem, updateRequestStatus,
   getActiveRequestsByEntrance,
   // Cleaning
   createCleaningRequest, getCleaningRequestsByUser, getAllCleaningRequests,
@@ -1138,23 +1138,10 @@ export const appRouter = router({
           if (available < requestedQty) {
             throw new TRPCError({ code: "BAD_REQUEST", message: `Нямате достатъчно ${creditType === "standard" ? "стандартни" : "рециклиращи"} кредити.` });
           }
-          // Deduct credits
-          const newVal = (available - requestedQty).toFixed(2);
-          if (creditType === "standard") {
-            // Direct update
-            const dbInst = await import("./db").then(m => m.getDb());
-            if (dbInst) {
-              const { users } = await import("../drizzle/schema");
-              const { eq } = await import("drizzle-orm");
-              await dbInst.update(users).set({ creditsStandard: newVal }).where(eq(users.openId, ctx.user.openId));
-            }
-          } else {
-            const dbInst = await import("./db").then(m => m.getDb());
-            if (dbInst) {
-              const { users } = await import("../drizzle/schema");
-              const { eq } = await import("drizzle-orm");
-              await dbInst.update(users).set({ creditsRecycling: newVal }).where(eq(users.openId, ctx.user.openId));
-            }
+          // Изваждане на кредитите — атомарно (две бързи натискания не могат да платят 2 заявки с 1 кредит)
+          const spent = await spendCredits(ctx.user.openId, creditType as "standard" | "recycling", requestedQty);
+          if (!spent) {
+            throw new TRPCError({ code: "BAD_REQUEST", message: `Нямате достатъчно ${creditType === "standard" ? "стандартни" : "рециклиращи"} кредити.` });
           }
         }
         let id: number;
@@ -1262,40 +1249,20 @@ export const appRouter = router({
         if (onTheWayAt && Date.now() - onTheWayAt < ON_THE_WAY_COOLDOWN && new Date(req.createdAt).getTime() <= onTheWayAt) {
           throw new TRPCError({ code: "BAD_REQUEST", message: "Работникът вече е тръгнал към Вашия вход и заявката не може да бъде анулирана. За въпроси: 0888 418 024." });
         }
-        // Анулиране само докато заявката чака (същото правило като бутона в приложението)
-        if (req.status !== "pending") {
-          throw new TRPCError({ code: "BAD_REQUEST", message: "Заявката вече е приета или изпълнена и не може да бъде анулирана. Свържете се с нас: 0888 418 024." });
-        }
-
-        // Only refund credits for pending/assigned requests (not completed)
-        const refundable = req.status === "pending" || req.status === "assigned";
-        const creditsToRefund = parseFloat(req.creditsUsed ?? "0");
+                const creditsToRefund = parseFloat(req.creditsUsed ?? "0");
         const creditType = req.creditType;
 
-        await cancelRequest(input.id, ctx.user.openId);
-
-        // Refund the credit back to the user
-        if (refundable && creditsToRefund > 0 && creditType !== "none") {
-          const dbInst = await import("./db").then(m => m.getDb());
-          if (dbInst) {
-            const { users } = await import("../drizzle/schema");
-            const { eq } = await import("drizzle-orm");
-            const user = await getUserByOpenId(ctx.user.openId);
-            if (user) {
-              if (creditType === "standard") {
-                const current = parseFloat(user.creditsStandard ?? "0");
-                const refunded = (current + creditsToRefund).toFixed(2);
-                await dbInst.update(users).set({ creditsStandard: refunded }).where(eq(users.openId, ctx.user.openId));
-              } else if (creditType === "recycling") {
-                const current = parseFloat(user.creditsRecycling ?? "0");
-                const refunded = (current + creditsToRefund).toFixed(2);
-                await dbInst.update(users).set({ creditsRecycling: refunded }).where(eq(users.openId, ctx.user.openId));
-              }
-            }
-          }
+        // Анулира само ако заявката още е отворена — при две едновременни анулирания минава само едното
+        const cancelledNow = await cancelRequest(input.id, ctx.user.openId);
+        if (!cancelledNow) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Заявката вече е анулирана или изпълнена." });
+        }
+        const willRefund = creditsToRefund > 0 && (creditType === "standard" || creditType === "recycling");
+        if (willRefund) {
+          await addCredits(ctx.user.openId, creditType as "standard" | "recycling", creditsToRefund);
         }
 
-        return { success: true, refunded: refundable && creditsToRefund > 0 && creditType !== "none" };
+        return { success: true, refunded: willRefund };
       }),
 
     // Worker/Admin: list all pending requests grouped
@@ -1839,29 +1806,12 @@ export const appRouter = router({
         // Check sender's balance
         const sender = await getUserByOpenId(ctx.user.openId);
         if (!sender) throw new TRPCError({ code: "NOT_FOUND", message: "Изпращачът не е намерен." });
-        const available = parseFloat(input.creditType === "standard" ? (sender.creditsStandard ?? "0") : (sender.creditsRecycling ?? "0"));
-        if (available < input.amount) {
+                // Изваждане от изпращача — атомарно (едновременни прехвърляния не могат да удвоят кредитите)
+        const spent = await spendCredits(ctx.user.openId, input.creditType, input.amount);
+        if (!spent) {
           throw new TRPCError({ code: "BAD_REQUEST", message: `Нямате достатъчно ${input.creditType === "standard" ? "стандартни" : "рециклиращи"} кредити.` });
         }
-        const db = await getDb();
-        if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Базата данни не е достъпна." });
-        const { users } = await import("../drizzle/schema");
-        const { eq } = await import("drizzle-orm");
-        // Deduct from sender
-        const senderNew = (available - input.amount).toFixed(2);
-        if (input.creditType === "standard") {
-          await db.update(users).set({ creditsStandard: senderNew }).where(eq(users.openId, ctx.user.openId));
-        } else {
-          await db.update(users).set({ creditsRecycling: senderNew }).where(eq(users.openId, ctx.user.openId));
-        }
-        // Add to recipient
-        const recipientAvailable = parseFloat(input.creditType === "standard" ? (recipient.creditsStandard ?? "0") : (recipient.creditsRecycling ?? "0"));
-        const recipientNew = (recipientAvailable + input.amount).toFixed(2);
-        if (input.creditType === "standard") {
-          await db.update(users).set({ creditsStandard: recipientNew }).where(eq(users.openId, recipient.openId));
-        } else {
-          await db.update(users).set({ creditsRecycling: recipientNew }).where(eq(users.openId, recipient.openId));
-        }
+        await addCredits(recipient.openId, input.creditType, input.amount);
         // Record transactions
         await createTransaction({
           userId: ctx.user.id, userOpenId: ctx.user.openId,
@@ -3387,25 +3337,10 @@ export const appRouter = router({
       .mutation(async ({ ctx, input }) => {
         const sub = await getActiveSubscriptionByUser(ctx.user.openId);
         if (!sub) throw new TRPCError({ code: "NOT_FOUND", message: "Нямате активен абонамент." });
-        const user = await getUserByOpenId(ctx.user.openId);
-        if (!user) throw new TRPCError({ code: "NOT_FOUND", message: "Потребителят не е намерен." });
-        const creditType = sub.type;
-        const available = creditType === "standard"
-          ? parseFloat(user.creditsStandard ?? "0")
-          : parseFloat(user.creditsRecycling ?? "0");
-        if (available < input.quantity) {
+                const creditType = sub.type as "standard" | "recycling";
+        const spent = await spendCredits(ctx.user.openId, creditType, input.quantity);
+        if (!spent) {
           throw new TRPCError({ code: "BAD_REQUEST", message: `Нямате достатъчно ${creditType === "standard" ? "стандартни" : "рециклиращи"} кредити.` });
-        }
-        const newVal = (available - input.quantity).toFixed(2);
-        const dbInst = await import("./db").then(m => m.getDb());
-        if (dbInst) {
-          const { users } = await import("../drizzle/schema");
-          const { eq } = await import("drizzle-orm");
-          if (creditType === "standard") {
-            await dbInst.update(users).set({ creditsStandard: newVal }).where(eq(users.openId, ctx.user.openId));
-          } else {
-            await dbInst.update(users).set({ creditsRecycling: newVal }).where(eq(users.openId, ctx.user.openId));
-          }
         }
         await addExtraBagsToVisit(input.visitId, input.quantity);
         return { success: true };
