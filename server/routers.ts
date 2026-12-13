@@ -14,6 +14,7 @@ import { notifyOwner } from "./_core/notification";
 import { sendPushNotification } from "./fcm";
 import { sendWebPush, sendWebPushToMany } from "./webpush";
 import { sendTelegramMessage, TELEGRAM_CHATS } from "./telegram";
+import { processCreditPurchase, processRequestPayment } from "./payments";
 import { protectedProcedure, publicProcedure, router } from "./_core/trpc"; // protectedProcedure used for worker/user procedures
 import Stripe from "stripe";
 import {
@@ -1638,59 +1639,17 @@ export const appRouter = router({
         if (!stripeKey) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Stripe не е конфигуриран." });
         const stripe = new Stripe(stripeKey, { apiVersion: "2026-02-25.clover" });
         // Check if already processed
-        const existing = await getTransactionByStripeSession(input.sessionId);
-        if (existing) return { success: true, alreadyProcessed: true };
-        const session = await stripe.checkout.sessions.retrieve(input.sessionId);
+          const session = await stripe.checkout.sessions.retrieve(input.sessionId);
+        if (session.metadata?.user_open_id !== ctx.user.openId) {
+          throw new TRPCError({ code: "FORBIDDEN", message: "Това плащане не е от Вашия акаунт." });
+        }
         if (session.payment_status !== "paid") {
           throw new TRPCError({ code: "BAD_REQUEST", message: "Плащането не е завършено." });
         }
-        const meta = session.metadata ?? {};
-        const creditType = (meta.credit_type ?? "standard") as "standard" | "recycling";
-        const credits = parseInt(meta.credits ?? "0");
-        const bonus = parseInt(meta.bonus ?? "0");
-        const total = parseInt(meta.total_credits ?? "0");
-        const pricePaid = (session.amount_total ?? 0) / 100;
-        // Add credits to user
-        const db = await getDb();
-        if (db) {
-          const { users } = await import("../drizzle/schema");
-          const { eq } = await import("drizzle-orm");
-          const user = await getUserByOpenId(ctx.user.openId);
-          if (user) {
-            const currentVal = parseFloat(creditType === "standard" ? (user.creditsStandard ?? "0") : (user.creditsRecycling ?? "0"));
-            const newVal = (currentVal + total).toFixed(2);
-            if (creditType === "standard") {
-              await db.update(users).set({ creditsStandard: newVal }).where(eq(users.openId, ctx.user.openId));
-            } else {
-              await db.update(users).set({ creditsRecycling: newVal }).where(eq(users.openId, ctx.user.openId));
-            }
-          }
-        }
-        // Record transaction (with address snapshot for dispute resolution)
-        const purchaseUser = await getUserByOpenId(ctx.user.openId);
-        await createTransaction({
-          userId: ctx.user.id,
-          userOpenId: ctx.user.openId,
-          type: "purchase",
-          creditType,
-          amount: credits.toFixed(2),
-          bonusAmount: bonus.toFixed(2),
-          totalAmount: total.toFixed(2),
-          pricePaid: pricePaid.toFixed(2),
-          stripeSessionId: input.sessionId,
-          purchaseDistrict: purchaseUser?.addressKvartal ?? undefined,
-          purchaseBlok: purchaseUser?.addressBlok ?? undefined,
-          purchaseVhod: purchaseUser?.addressVhod ?? undefined,
-          note: `Покупка на ${total} ${creditType === "standard" ? "стандартни" : "рециклиращи"} кредита`,
-        });
-        if (meta.promo_code_id) {
-          await recordPartnerEarningIfApplicable({
-            userOpenId: ctx.user.openId,
-            promoCodeId: parseInt(meta.promo_code_id),
-            grossAmount: pricePaid,
-          });
-        }
-        return { success: true, creditsAdded: total, creditType };
+        const r = await processCreditPurchase(session);
+        if (!r.processed && !r.alreadyProcessed) throw new TRPCError({ code: "BAD_REQUEST", message: "Невалидна сесия." });
+        // Ако webhook-ът го е зачел преди страницата — показваме същото „Добавени X кредита“
+        return { success: true, alreadyProcessed: false, creditsAdded: r.creditsAdded, creditType: r.creditType };
       }),
 
     // Create Stripe checkout for a nonstandard/construction completed request
@@ -1746,46 +1705,14 @@ export const appRouter = router({
         const stripeKey = process.env.STRIPE_SECRET_KEY;
         if (!stripeKey) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Stripe не е конфигуриран." });
         const stripe = new Stripe(stripeKey, { apiVersion: "2026-02-25.clover" });
-        const existing = await getTransactionByStripeSession(input.sessionId);
-        if (existing) return { success: true, alreadyProcessed: true };
-        const session = await stripe.checkout.sessions.retrieve(input.sessionId);
+                const session = await stripe.checkout.sessions.retrieve(input.sessionId);
+        if (session.metadata?.user_open_id !== ctx.user.openId) {
+          throw new TRPCError({ code: "FORBIDDEN", message: "Това плащане не е от Вашия акаунт." });
+        }
         if (session.payment_status !== "paid") throw new TRPCError({ code: "BAD_REQUEST", message: "Плащането не е завършено." });
-        const meta = session.metadata ?? {};
-        const requestId = parseInt(meta.request_id ?? "0");
-        if (!requestId) throw new TRPCError({ code: "BAD_REQUEST", message: "Невалидна сесия." });
-        const db = await getDb();
-        if (db) {
-          const { requests } = await import("../drizzle/schema");
-          const { eq } = await import("drizzle-orm");
-          await db.update(requests).set({ status: "paid" }).where(eq(requests.id, requestId));
-        }
-        const pricePaid = (session.amount_total ?? 0) / 100;
-        if (meta.promo_code_id) {
-          await recordPartnerEarningIfApplicable({
-            userOpenId: ctx.user.openId,
-            promoCodeId: parseInt(meta.promo_code_id),
-            grossAmount: pricePaid,
-            requestId,
-          });
-        }
-        await createTransaction({
-          userId: ctx.user.id,
-          userOpenId: ctx.user.openId,
-          type: "purchase",
-          creditType: "standard",
-          amount: pricePaid.toFixed(2),
-          bonusAmount: "0.00",
-          totalAmount: pricePaid.toFixed(2),
-          pricePaid: pricePaid.toFixed(2),
-          stripeSessionId: input.sessionId,
-          requestId,
-          note: `Плащане за заявка #${requestId}`,
-        });
-        // Telegram: notify payments channel
-        sendTelegramMessage(TELEGRAM_CHATS.payments,
-          `💳 <b>Успешно плащане</b>\nЗаявка: #${requestId}\nПотребител: ${ctx.user.name ?? ctx.user.email ?? ctx.user.openId}\nСума: €${pricePaid.toFixed(2)}`
-        ).catch(() => {});
-        return { success: true, requestId };
+        const r = await processRequestPayment(session);
+        if (!r.processed && !r.alreadyProcessed) throw new TRPCError({ code: "BAD_REQUEST", message: "Невалидна сесия." });
+        return { success: true, requestId: r.requestId };
       }),
 
     // Transfer credits to another user
@@ -3364,6 +3291,9 @@ export const appRouter = router({
         if (!stripeKey) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Stripe не е конфигуриран." });
         const existing = await getActiveSubscriptionByUser(ctx.user.openId);
         if (existing) throw new TRPCError({ code: "BAD_REQUEST", message: "Вече имате активен абонамент." });
+        // Абонамент с неуспешно месечно плащане (Stripe още опитва) — да не се създава втори
+        const unpaidSub = (await getSubscriptionsByUser(ctx.user.openId)).find(s => s.status === "pending_payment" && s.stripeSubscriptionId);
+        if (unpaidSub) throw new TRPCError({ code: "BAD_REQUEST", message: "Имате абонамент с неуспешно плащане. Обновете картата си или се свържете с нас: 0888 418 024." });
         const s = await getAllSettings();
         const priceMap: Record<string, Record<string, number>> = {
           standard: {
