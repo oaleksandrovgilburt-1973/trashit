@@ -141,4 +141,8 @@ export async function processRequestPayment(session: Stripe.Checkout.Session): P
   }
 
   sendTelegramMessage(TELEGRAM_CHATS.payments,
-    `💳 <b>Успешно
+        `💳 <b>Успешно плащане</b>\nЗаявка: #${requestId}\nПотребител: ${user?.name ?? user?.email ?? userOpenId}\nСума: €${pricePaid.toFixed(2)}`
+  ).catch(() => {});
+
+  return { ...base, processed: true };
+}
